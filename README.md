@@ -241,9 +241,12 @@ concierge.
 ### Availability
 
 - Check-out must occur after check-in.
+<<<<<<< HEAD
 - New reservations cannot start in the past.
 - Check-in is allowed only during the booked stay, and not into a room being cleaned.
 - An overdue checked-in guest still holds the room.
+=======
+>>>>>>> 5987057db4d369c855572dc11ce5e23be29fa631
 - Guest count must be positive and cannot exceed room capacity.
 - A room cannot be booked while in maintenance.
 - Confirmed and checked-in reservations block overlapping dates.
@@ -271,8 +274,12 @@ are multiplied by `1.15`; other nights use the normal nightly rate.
 
 ### Loyalty Discount
 
+<<<<<<< HEAD
 The guest's tier and the room's nightly rate are fixed when the reservation is
 created (older saved reservations fix them at their next invoice). The discount is
+=======
+The guest's tier is based on their current loyalty points. The discount is
+>>>>>>> 5987057db4d369c855572dc11ce5e23be29fa631
 applied only to room charges, not to service charges or tax.
 
 ### Tax
@@ -293,8 +300,12 @@ total = subtotal + tax
 Cancelling on or after the scheduled check-in date incurs 50% of the room's
 nightly rate. The fee is also subject to 12% tax.
 
+<<<<<<< HEAD
 Early cancellation currently has no fee. Service charges already incurred stay
 on the invoice, and any overpayment is shown as credit due to the guest.
+=======
+Early cancellation currently has no fee.
+>>>>>>> 5987057db4d369c855572dc11ce5e23be29fa631
 
 ### Loyalty Points
 
@@ -388,12 +399,15 @@ The suite currently verifies:
 - Same-day cancellation fees.
 - Maintenance availability restrictions.
 - Serialization and deserialization persistence.
+<<<<<<< HEAD
 - Rejection of invalid numbers.
 - Stable pricing on paid invoices.
 - Cancellation charges and guest credit.
 - Booking, check-in and overstay date rules.
 - Open repairs keeping a room closed.
 - Backup of an unreadable save file.
+=======
+>>>>>>> 5987057db4d369c855572dc11ce5e23be29fa631
 
 ## Development with VS Code
 
