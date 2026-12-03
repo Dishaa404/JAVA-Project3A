@@ -21,6 +21,9 @@ public class RoomService {
         if (store.getRooms().containsKey(roomNumber)) {
             throw new InvalidOperationException("Room " + roomNumber + " already exists.");
         }
+        if (!Double.isFinite(customRate)) {
+            throw new InvalidOperationException("Rate must be a valid number.");
+        }
         Room room = new Room(roomNumber, floor, type, customRate, amenities);
         store.getRooms().put(roomNumber, room);
         return room;
@@ -69,11 +72,35 @@ public class RoomService {
             }
             if (res.getRoomNumber() == roomNumber
                     && (res.getStatus() == ReservationStatus.CONFIRMED || res.getStatus() == ReservationStatus.CHECKED_IN)
-                    && res.overlaps(checkIn, checkOut)) {
+                    && (res.overlaps(checkIn, checkOut) || overstayOverlaps(res, checkIn, checkOut))) {
                 return false;
             }
         }
         return true;
+    }
+
+    /** A guest who has not left after their check-out date still holds the room today. */
+    private boolean overstayOverlaps(Reservation res, LocalDate checkIn, LocalDate checkOut) {
+        LocalDate today = LocalDate.now();
+        return res.getStatus() == ReservationStatus.CHECKED_IN
+                && res.getCheckOutDate().isBefore(today)
+                && !checkIn.isAfter(today)
+                && checkOut.isAfter(res.getCheckInDate());
+    }
+
+    /** Switches a free room between AVAILABLE and RESERVED based on today's bookings. */
+    public void refreshReservedStatus(int roomNumber) {
+        Room room = getRoom(roomNumber);
+        if (room.getStatus() != RoomStatus.AVAILABLE && room.getStatus() != RoomStatus.RESERVED) {
+            return;
+        }
+        LocalDate today = LocalDate.now();
+        boolean dueNow = store.getReservations().values().stream()
+                .anyMatch(r -> r.getRoomNumber() == roomNumber
+                        && r.getStatus() == ReservationStatus.CONFIRMED
+                        && !r.getCheckInDate().isAfter(today)
+                        && r.getCheckOutDate().isAfter(today));
+        room.setStatus(dueNow ? RoomStatus.RESERVED : RoomStatus.AVAILABLE);
     }
 
     public void updateRoomStatus(int roomNumber, RoomStatus status) {
@@ -82,7 +109,7 @@ public class RoomService {
     }
 
     public void updateRoomRate(int roomNumber, double newRate) {
-        if (newRate <= 0) {
+        if (!Double.isFinite(newRate) || newRate <= 0) {
             throw new InvalidOperationException("Rate must be positive.");
         }
         getRoom(roomNumber).setNightlyRate(newRate);

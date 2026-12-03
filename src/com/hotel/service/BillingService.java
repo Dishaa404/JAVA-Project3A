@@ -31,7 +31,7 @@ public class BillingService {
         if (res.getStatus() == ReservationStatus.CANCELLED || res.getStatus() == ReservationStatus.CHECKED_OUT) {
             throw new InvalidOperationException("Cannot add charges to a " + res.getStatus() + " reservation.");
         }
-        if (unitPrice <= 0 || quantity <= 0) {
+        if (!Double.isFinite(unitPrice) || unitPrice <= 0 || quantity <= 0) {
             throw new InvalidOperationException("Unit price and quantity must be positive.");
         }
         String id = store.nextChargeId();
@@ -48,12 +48,13 @@ public class BillingService {
     }
 
     public double calculateRoomCharges(Reservation res, Room room) {
+        double nightlyRate = res.getLockedRate() != null ? res.getLockedRate() : room.getNightlyRate();
         double total = 0.0;
         LocalDate date = res.getCheckInDate();
         while (date.isBefore(res.getCheckOutDate())) {
             DayOfWeek dow = date.getDayOfWeek();
             boolean isWeekend = (dow == DayOfWeek.FRIDAY || dow == DayOfWeek.SATURDAY);
-            total += room.getNightlyRate() * (isWeekend ? WEEKEND_MULTIPLIER : 1.0);
+            total += nightlyRate * (isWeekend ? WEEKEND_MULTIPLIER : 1.0);
             date = date.plusDays(1);
         }
         return round2(total);
@@ -70,22 +71,24 @@ public class BillingService {
             store.getInvoices().put(invoice.getInvoiceId(), invoice);
         }
 
-        if (res.getStatus() == ReservationStatus.CANCELLED) {
-            double fee = invoice.getCancellationFee();
-            double tax = round2(fee * TAX_RATE);
-            invoice.setRoomCharges(0.0);
-            invoice.setServiceCharges(0.0);
-            invoice.setLoyaltyDiscount(0.0);
-            invoice.setTaxAmount(tax);
-            invoice.setTotalAmount(round2(fee + tax));
-            return invoice;
-        }
-
-        double roomCharges = calculateRoomCharges(res, room);
         double serviceTotal = round2(getChargesForReservation(reservationId).stream()
                 .mapToDouble(ServiceCharge::getTotal)
                 .sum());
-        double discount = round2(roomCharges * guest.getLoyaltyTier().getDiscountRate());
+
+        if (res.getStatus() == ReservationStatus.CANCELLED) {
+            double subtotal = invoice.getCancellationFee() + serviceTotal;
+            double tax = round2(subtotal * TAX_RATE);
+            invoice.setRoomCharges(0.0);
+            invoice.setServiceCharges(serviceTotal);
+            invoice.setLoyaltyDiscount(0.0);
+            invoice.setTaxAmount(tax);
+            invoice.setTotalAmount(round2(subtotal + tax));
+            return invoice;
+        }
+
+        res.lockPricing(room.getNightlyRate(), guest.getLoyaltyTier().getDiscountRate());
+        double roomCharges = calculateRoomCharges(res, room);
+        double discount = round2(roomCharges * res.getLockedDiscountRate());
         double taxableSubtotal = Math.max(0.0, roomCharges - discount + serviceTotal);
         double tax = round2(taxableSubtotal * TAX_RATE);
         double total = round2(taxableSubtotal + tax);
@@ -115,7 +118,7 @@ public class BillingService {
 
     public Payment recordPayment(String invoiceId, double amount, PaymentMethod method, String reference) {
         Invoice invoice = getInvoice(invoiceId);
-        if (amount <= 0) {
+        if (!Double.isFinite(amount) || round2(amount) <= 0) {
             throw new InvalidOperationException("Payment amount must be positive.");
         }
         double balance = invoice.getBalanceDue();

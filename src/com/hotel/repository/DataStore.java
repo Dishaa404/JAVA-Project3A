@@ -59,12 +59,24 @@ public class DataStore implements Serializable {
             try (ObjectInputStream ois = new ObjectInputStream(new BufferedInputStream(Files.newInputStream(filePath)))) {
                 return (DataStore) ois.readObject();
             } catch (Exception e) {
-                System.err.println("Warning: Could not load saved state (" + e.getMessage() + "). Seeding fresh data.");
+                System.err.println("Warning: Could not load saved state (" + e.getMessage() + ").");
+                backUp(filePath);
             }
         }
         DataStore store = new DataStore();
         store.seedDemoData();
         return store;
+    }
+
+    private static void backUp(Path filePath) {
+        Path backup = filePath.resolveSibling(filePath.getFileName() + ".corrupt-" + System.currentTimeMillis());
+        try {
+            Files.copy(filePath, backup);
+            System.err.println("The unreadable file was backed up to " + backup + ". Seeding fresh data.");
+        } catch (IOException e) {
+            // Stop rather than risk overwriting the only copy on the next save.
+            throw new UncheckedIOException("Could not back up unreadable state file " + filePath, e);
+        }
     }
 
     public void resetAndSeed() {

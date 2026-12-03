@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 public class HousekeepingService {
+    private static final String MAINTENANCE_TASK = "Maintenance Repair";
+
     private final DataStore store;
     private final RoomService roomService;
 
@@ -75,8 +77,20 @@ public class HousekeepingService {
 
         Room room = roomService.getRoom(task.getRoomNumber());
         if (room.getStatus() == RoomStatus.CLEANING || room.getStatus() == RoomStatus.MAINTENANCE) {
+            List<HousekeepingTask> open = getPendingTasks().stream()
+                    .filter(t -> t.getRoomNumber() == room.getRoomNumber())
+                    .collect(Collectors.toList());
+            if (open.stream().anyMatch(t -> t.getTaskType().equals(MAINTENANCE_TASK))) {
+                room.setStatus(RoomStatus.MAINTENANCE);
+                return;
+            }
             room.setMaintenanceNotes("");
-            room.setStatus(RoomStatus.AVAILABLE);
+            if (open.isEmpty()) {
+                room.setStatus(RoomStatus.AVAILABLE);
+                roomService.refreshReservedStatus(room.getRoomNumber());
+            } else {
+                room.setStatus(RoomStatus.CLEANING);
+            }
         }
     }
 
@@ -87,6 +101,6 @@ public class HousekeepingService {
         }
         room.setStatus(RoomStatus.MAINTENANCE);
         room.setMaintenanceNotes(issueDescription);
-        return createTask(roomNumber, "Maintenance Repair", HousekeepingTask.Priority.URGENT, issueDescription);
+        return createTask(roomNumber, MAINTENANCE_TASK, HousekeepingTask.Priority.URGENT, issueDescription);
     }
 }

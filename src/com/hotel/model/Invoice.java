@@ -27,6 +27,11 @@ public class Invoice implements Serializable {
         return Math.max(0.0, Math.round((totalAmount - paidAmount) * 100.0) / 100.0);
     }
 
+    /** Amount paid above the total, owed back to the guest. */
+    public double getCreditDue() {
+        return Math.max(0.0, Math.round((paidAmount - totalAmount) * 100.0) / 100.0);
+    }
+
     public boolean isSettled() {
         return getBalanceDue() <= 0.01;
     }

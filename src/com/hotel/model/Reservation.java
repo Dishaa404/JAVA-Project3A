@@ -19,6 +19,9 @@ public class Reservation implements Serializable {
     private LocalDateTime actualCheckIn;
     private LocalDateTime actualCheckOut;
     private String specialRequests;
+    // Pricing terms fixed for this stay. Null in data saved by older versions.
+    private Double lockedRate;
+    private Double lockedDiscountRate;
 
     public Reservation(String reservationId, String guestId, int roomNumber,
                        LocalDate checkInDate, LocalDate checkOutDate, int guestCount, String specialRequests) {
@@ -31,6 +34,22 @@ public class Reservation implements Serializable {
         this.status = ReservationStatus.CONFIRMED;
         this.createdAt = LocalDateTime.now();
         this.specialRequests = specialRequests != null ? specialRequests : "";
+    }
+
+    /** Fixes the nightly rate and discount; later calls have no effect. */
+    public void lockPricing(double nightlyRate, double discountRate) {
+        if (lockedRate == null) {
+            lockedRate = nightlyRate;
+            lockedDiscountRate = discountRate;
+        }
+    }
+
+    public Double getLockedRate() {
+        return lockedRate;
+    }
+
+    public Double getLockedDiscountRate() {
+        return lockedDiscountRate;
     }
 
     public long getNights() {

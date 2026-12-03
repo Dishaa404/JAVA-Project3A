@@ -11,6 +11,7 @@ import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Scanner;
 
 public class HotelConsoleApp {
@@ -40,6 +41,8 @@ public class HotelConsoleApp {
         DataStore store = DataStore.loadOrSeed(DATA_PATH);
         try (Scanner scanner = new Scanner(System.in)) {
             new HotelConsoleApp(store, scanner).run();
+        } catch (NoSuchElementException e) {
+            System.out.println("\n  Input closed. Exiting without saving.");
         }
     }
 
@@ -164,6 +167,7 @@ public class HotelConsoleApp {
                 String resId = ui.readRequired("  Reservation ID: ");
                 Invoice inv = reservationService.cancelReservation(resId);
                 System.out.println("  [OK] Cancelled " + resId + ". Cancellation fee: $" + String.format("%.2f", inv.getCancellationFee()));
+                printInvoice(inv);
             }
         }
     }
@@ -273,7 +277,7 @@ public class HotelConsoleApp {
         System.out.println("  1. View Pending Tasks");
         System.out.println("  2. View All Tasks");
         System.out.println("  3. Assign Task to Staff");
-        System.out.println("  4. Complete Task (Marks Room Available)");
+        System.out.println("  4. Complete Task");
         System.out.println("  5. Report Maintenance Issue");
         System.out.println("  0. Back");
         int ch = ui.readInt("  Choice: ");
@@ -290,7 +294,9 @@ public class HotelConsoleApp {
             case 4 -> {
                 String taskId = ui.readRequired("  Task ID: ");
                 housekeepingService.completeTask(taskId);
-                System.out.println("  [OK] Task completed and room marked AVAILABLE.");
+                int room = housekeepingService.getTask(taskId).getRoomNumber();
+                System.out.println("  [OK] Task completed. Room " + room + " is now "
+                        + roomService.getRoom(room).getStatus() + ".");
             }
             case 5 -> {
                 int roomNo = ui.readInt("  Room Number: ");
@@ -334,6 +340,9 @@ public class HotelConsoleApp {
         System.out.printf("  TOTAL AMOUNT     : $%.2f%n", inv.getTotalAmount());
         System.out.printf("  Paid Amount      : $%.2f%n", inv.getPaidAmount());
         System.out.printf("  BALANCE DUE      : $%.2f%n", inv.getBalanceDue());
+        if (inv.getCreditDue() > 0) {
+            System.out.printf("  CREDIT DUE GUEST : $%.2f%n", inv.getCreditDue());
+        }
         System.out.println("  --------------------------------------------------");
     }
 

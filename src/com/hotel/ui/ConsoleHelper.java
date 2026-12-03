@@ -43,7 +43,9 @@ public class ConsoleHelper {
     public double readDouble(String prompt) {
         while (true) {
             try {
-                return Double.parseDouble(readLine(prompt));
+                double value = Double.parseDouble(readLine(prompt));
+                if (Double.isFinite(value)) return value;
+                System.out.println("  [!] Please enter a valid number.");
             } catch (NumberFormatException e) {
                 System.out.println("  [!] Please enter a valid number.");
             }

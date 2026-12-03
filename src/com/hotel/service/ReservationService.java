@@ -30,11 +30,14 @@ public class ReservationService {
 
     public Reservation createReservation(String guestId, int roomNumber, LocalDate checkIn,
                                          LocalDate checkOut, int guestCount, String specialRequests) {
-        guestService.getGuest(guestId); // validate guest
+        Guest guest = guestService.getGuest(guestId); // validate guest
         Room room = roomService.getRoom(roomNumber);
 
         if (!checkOut.isAfter(checkIn)) {
             throw new InvalidOperationException("Check-out date must be after check-in date.");
+        }
+        if (checkIn.isBefore(LocalDate.now())) {
+            throw new InvalidOperationException("Check-in date cannot be in the past.");
         }
         if (guestCount <= 0 || guestCount > room.getType().getMaxOccupancy()) {
             throw new InvalidOperationException("Guest count (" + guestCount + ") exceeds room max occupancy ("
@@ -46,11 +49,9 @@ public class ReservationService {
 
         String id = store.nextReservationId();
         Reservation res = new Reservation(id, guestId, roomNumber, checkIn, checkOut, guestCount, specialRequests);
+        res.lockPricing(room.getNightlyRate(), guest.getLoyaltyTier().getDiscountRate());
         store.getReservations().put(id, res);
-
-        if (room.getStatus() == RoomStatus.AVAILABLE && !checkIn.isAfter(LocalDate.now())) {
-            room.setStatus(RoomStatus.RESERVED);
-        }
+        roomService.refreshReservedStatus(roomNumber);
         return res;
     }
 
@@ -76,11 +77,24 @@ public class ReservationService {
         if (!newCheckOut.isAfter(newCheckIn)) {
             throw new InvalidOperationException("Check-out date must be after check-in date.");
         }
+        LocalDate today = LocalDate.now();
+        boolean checkInChanged = !newCheckIn.equals(res.getCheckInDate());
+        if (res.getStatus() == ReservationStatus.CHECKED_IN) {
+            if (checkInChanged) {
+                throw new InvalidOperationException("Check-in date cannot change after the guest has checked in.");
+            }
+            if (newCheckOut.isBefore(today)) {
+                throw new InvalidOperationException("Check-out date cannot be in the past.");
+            }
+        } else if (checkInChanged && newCheckIn.isBefore(today)) {
+            throw new InvalidOperationException("Check-in date cannot be in the past.");
+        }
         if (!roomService.isRoomAvailableForDates(res.getRoomNumber(), newCheckIn, newCheckOut, reservationId)) {
             throw new RoomNotAvailableException("Room " + res.getRoomNumber() + " has a conflict for the new dates.");
         }
         res.setCheckInDate(newCheckIn);
         res.setCheckOutDate(newCheckOut);
+        roomService.refreshReservedStatus(res.getRoomNumber());
     }
 
     public Invoice cancelReservation(String reservationId) {
@@ -91,9 +105,7 @@ public class ReservationService {
         res.setStatus(ReservationStatus.CANCELLED);
 
         Room room = roomService.getRoom(res.getRoomNumber());
-        if (room.getStatus() == RoomStatus.RESERVED) {
-            room.setStatus(RoomStatus.AVAILABLE);
-        }
+        roomService.refreshReservedStatus(room.getRoomNumber());
 
         // Late cancellation policy: 50% of 1 night if cancelled on or after check-in date
         double fee = !LocalDate.now().isBefore(res.getCheckInDate())
@@ -114,8 +126,14 @@ public class ReservationService {
         if (res.getStatus() != ReservationStatus.CONFIRMED) {
             throw new InvalidOperationException("Only CONFIRMED reservations can be checked in.");
         }
+        LocalDate today = LocalDate.now();
+        if (today.isBefore(res.getCheckInDate()) || !today.isBefore(res.getCheckOutDate())) {
+            throw new InvalidOperationException("Check-in is only allowed during the booked stay ("
+                    + res.getCheckInDate() + " to " + res.getCheckOutDate() + ").");
+        }
         Room room = roomService.getRoom(res.getRoomNumber());
-        if (room.getStatus() == RoomStatus.OCCUPIED || room.getStatus() == RoomStatus.MAINTENANCE) {
+        if (room.getStatus() == RoomStatus.OCCUPIED || room.getStatus() == RoomStatus.MAINTENANCE
+                || room.getStatus() == RoomStatus.CLEANING) {
             throw new RoomNotAvailableException("Room " + room.getRoomNumber() + " is currently " + room.getStatus());
         }
         res.setStatus(ReservationStatus.CHECKED_IN);

@@ -21,6 +21,12 @@ public class HotelSystemTest {
         testCancellationFeePolicy();
         testMaintenanceBlocksBooking();
         testPersistenceRoundTrip();
+        testInvalidNumbersRejected();
+        testPaidInvoiceStaysStable();
+        testCancellationKeepsChargesAndCredit();
+        testStayDateRules();
+        testOpenRepairKeepsRoomClosed();
+        testCorruptSaveIsBackedUp();
         System.out.println("\nALL " + passed + " HOTEL SYSTEM TESTS PASSED.");
     }
 
@@ -110,7 +116,7 @@ public class HotelSystemTest {
         ReservationService resSvc = new ReservationService(store, roomSvc, guestSvc, billSvc, hkSvc);
 
         // Use fixed Tuesday->Thursday dates so no weekend multiplier complicates exact assertion
-        LocalDate tuesday = LocalDate.of(2026, 12, 8);
+        LocalDate tuesday = LocalDate.now().with(java.time.temporal.TemporalAdjusters.next(java.time.DayOfWeek.TUESDAY));
         Guest goldGuest = guestSvc.registerGuest("Gold VIP", "7777777777", "", "Passport", "G1", "");
         goldGuest.addLoyaltyPoints(1500); // GOLD = 10% discount on room charges
 
@@ -194,5 +200,109 @@ public class HotelSystemTest {
         }
         System.out.println("PASS: testPersistenceRoundTrip");
         passed++;
+    }
+
+    private static final class Ctx {
+        final DataStore store = freshStore();
+        final RoomService rooms = new RoomService(store);
+        final GuestService guests = new GuestService(store);
+        final HousekeepingService tasks = new HousekeepingService(store, rooms);
+        final BillingService billing = new BillingService(store, guests, rooms);
+        final ReservationService stays = new ReservationService(store, rooms, guests, billing, tasks);
+
+        Reservation book(int room, int startsIn, int nights) {
+            LocalDate start = LocalDate.now().plusDays(startsIn);
+            return stays.createReservation("G-103", room, start, start.plusDays(nights), 1, "");
+        }
+    }
+
+    private static void assertRejected(Runnable action, String message) {
+        try {
+            action.run();
+        } catch (com.hotel.exception.HotelException e) {
+            return;
+        }
+        throw new AssertionError("Test failed: " + message);
+    }
+
+    private static void pass(String name) {
+        System.out.println("PASS: " + name);
+        passed++;
+    }
+
+    private static void testInvalidNumbersRejected() {
+        Ctx c = new Ctx();
+        String res = c.book(101, 0, 1).getReservationId();
+        String inv = c.billing.generateOrUpdateInvoice(res).getInvoiceId();
+        assertRejected(() -> c.billing.recordPayment(inv, Double.NaN, PaymentMethod.CASH, ""), "NaN payment");
+        assertRejected(() -> c.billing.addServiceCharge(res, ServiceCategory.SPA, "x", Double.NaN, 1), "NaN charge");
+        assertRejected(() -> c.rooms.updateRoomRate(101, Double.POSITIVE_INFINITY), "Infinite rate");
+        pass("testInvalidNumbersRejected");
+    }
+
+    private static void testPaidInvoiceStaysStable() {
+        Ctx c = new Ctx();
+        String res = c.book(402, 10, 2).getReservationId();
+        Invoice inv = c.billing.generateOrUpdateInvoice(res);
+        double total = inv.getTotalAmount();
+        c.billing.recordPayment(inv.getInvoiceId(), inv.getBalanceDue(), PaymentMethod.CASH, "");
+        c.rooms.updateRoomRate(402, 1000);
+        c.billing.generateOrUpdateInvoice(res);
+        assertEquals(total, inv.getTotalAmount(), "Paid invoice total");
+        assertEquals(0.0, inv.getBalanceDue(), "Paid invoice balance");
+        pass("testPaidInvoiceStaysStable");
+    }
+
+    private static void testCancellationKeepsChargesAndCredit() {
+        Ctx c = new Ctx();
+        String res = c.book(101, 10, 2).getReservationId();
+        Invoice inv = c.billing.generateOrUpdateInvoice(res);
+        c.billing.recordPayment(inv.getInvoiceId(), 100, PaymentMethod.CASH, "");
+        c.billing.addServiceCharge(res, ServiceCategory.AIRPORT_SHUTTLE, "Pickup", 50, 1);
+        c.stays.cancelReservation(res);
+        assertEquals(56.0, inv.getTotalAmount(), "Incurred service charge plus tax");
+        assertEquals(44.0, inv.getCreditDue(), "Credit due");
+        pass("testCancellationKeepsChargesAndCredit");
+    }
+
+    private static void testStayDateRules() {
+        Ctx c = new Ctx();
+        assertRejected(() -> c.book(101, -5, 2), "Past booking");
+        String future = c.book(101, 30, 2).getReservationId();
+        assertRejected(() -> c.stays.checkIn(future), "Early check-in");
+        String today = c.book(102, 0, 2).getReservationId();
+        c.rooms.updateRoomStatus(102, RoomStatus.CLEANING);
+        assertRejected(() -> c.stays.checkIn(today), "Check-in to a room being cleaned");
+        Reservation late = c.stays.getReservation("RES-1001");
+        late.setCheckInDate(LocalDate.now().minusDays(3));
+        late.setCheckOutDate(LocalDate.now().minusDays(1));
+        assertRejected(() -> c.book(201, 0, 2), "Booking over an overdue guest");
+        pass("testStayDateRules");
+    }
+
+    private static void testOpenRepairKeepsRoomClosed() {
+        Ctx c = new Ctx();
+        HousekeepingTask cleaning = c.tasks.createTask(101, "Turnover Cleaning", HousekeepingTask.Priority.LOW, "");
+        HousekeepingTask repair = c.tasks.reportMaintenance(101, "Leak");
+        c.tasks.completeTask(cleaning.getTaskId());
+        assertTrue(c.rooms.getRoom(101).getStatus() == RoomStatus.MAINTENANCE, "Repair still open");
+        c.tasks.completeTask(repair.getTaskId());
+        assertTrue(c.rooms.getRoom(101).getStatus() == RoomStatus.AVAILABLE, "All tasks done");
+        pass("testOpenRepairKeepsRoomClosed");
+    }
+
+    private static void testCorruptSaveIsBackedUp() throws Exception {
+        Path dir = Files.createTempDirectory("hotel_test_");
+        Path file = dir.resolve("state.ser");
+        Files.writeString(file, "junk");
+        DataStore.loadOrSeed(file);
+        try (var files = Files.list(dir)) {
+            assertTrue(files.anyMatch(f -> f.getFileName().toString().contains(".corrupt-")), "Backup created");
+        }
+        try (var files = Files.list(dir)) {
+            for (Path f : files.toList()) Files.delete(f);
+        }
+        Files.delete(dir);
+        pass("testCorruptSaveIsBackedUp");
     }
 }
